@@ -1,0 +1,7 @@
+rs_repair_tool
+dist/
+*.exe
+*.o
+*.obj
+*.Zone.Identifier
+.codex

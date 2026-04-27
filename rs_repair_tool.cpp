@@ -280,12 +280,189 @@ std::string join_field_elements(const GF2m &field, const std::vector<int> &value
     return oss.str();
 }
 
-int main() {
+std::string json_escape(const std::string &value) {
+    std::ostringstream oss;
+    for (char ch : value) {
+        switch (ch) {
+        case '"':
+            oss << "\\\"";
+            break;
+        case '\\':
+            oss << "\\\\";
+            break;
+        case '\n':
+            oss << "\\n";
+            break;
+        case '\r':
+            oss << "\\r";
+            break;
+        case '\t':
+            oss << "\\t";
+            break;
+        default:
+            oss << ch;
+        }
+    }
+    return oss.str();
+}
+
+void print_json_element(const GF2m &field, int value) {
+    std::cout << "{\"value\":" << value << ",\"polynomial\":\""
+              << json_escape(field.to_polynomial_string(value)) << "\"}";
+}
+
+void print_json_result(
+    const GF2m &field,
+    const RSCode &code,
+    const std::vector<int> &message,
+    const std::vector<int> &codeword,
+    int erased_index,
+    int naive_result,
+    int trace_result,
+    const std::vector<int> &survivor_traces,
+    const std::vector<int> &recovered_trace_components,
+    const std::vector<int> &dual_basis) {
+
+    std::cout << "{";
+    std::cout << "\"field\":{\"name\":\"GF(2^3)\",\"symbolBits\":" << field.dimension() << "},";
+    std::cout << "\"code\":{\"n\":" << code.n << ",\"k\":" << code.k << ",\"evaluationPoints\":[";
+    for (int i = 0; i < code.n; ++i) {
+        if (i != 0) {
+            std::cout << ",";
+        }
+        std::cout << code.evaluation_points[i];
+    }
+    std::cout << "]},";
+
+    std::cout << "\"message\":[";
+    for (std::size_t i = 0; i < message.size(); ++i) {
+        if (i != 0) {
+            std::cout << ",";
+        }
+        print_json_element(field, message[i]);
+    }
+    std::cout << "],";
+
+    std::cout << "\"erasedIndex\":" << erased_index << ",";
+    std::cout << "\"codeword\":[";
+    for (int i = 0; i < code.n; ++i) {
+        if (i != 0) {
+            std::cout << ",";
+        }
+        std::cout << "{\"index\":" << i << ",\"x\":" << code.evaluation_points[i] << ",\"symbol\":";
+        print_json_element(field, codeword[i]);
+        std::cout << ",\"erased\":" << (i == erased_index ? "true" : "false") << "}";
+    }
+    std::cout << "],";
+
+    std::cout << "\"repairs\":{";
+    std::cout << "\"original\":";
+    print_json_element(field, codeword[erased_index]);
+    std::cout << ",\"naive\":";
+    print_json_element(field, naive_result);
+    std::cout << ",\"trace\":";
+    print_json_element(field, trace_result);
+    std::cout << ",\"naiveCorrect\":" << (naive_result == codeword[erased_index] ? "true" : "false");
+    std::cout << ",\"traceCorrect\":" << (trace_result == codeword[erased_index] ? "true" : "false");
+    std::cout << "},";
+
+    std::cout << "\"bandwidth\":{\"naiveBits\":" << code.k * field.dimension()
+              << ",\"traceBits\":" << code.n - 1 << "},";
+
+    std::cout << "\"traces\":[";
+    int survivor_cursor = 0;
+    for (int i = 0; i < code.n; ++i) {
+        if (i == erased_index) {
+            continue;
+        }
+        if (survivor_cursor != 0) {
+            std::cout << ",";
+        }
+        std::cout << "{\"helperIndex\":" << i << ",\"bit\":" << survivor_traces[survivor_cursor] << "}";
+        ++survivor_cursor;
+    }
+    std::cout << "],";
+
+    std::cout << "\"dualBasis\":[";
+    for (int i = 0; i < field.dimension(); ++i) {
+        if (i != 0) {
+            std::cout << ",";
+        }
+        std::cout << "{\"index\":" << i << ",\"component\":" << recovered_trace_components[i]
+                  << ",\"basis\":";
+        print_json_element(field, dual_basis[i]);
+        std::cout << "}";
+    }
+    std::cout << "]";
+    std::cout << "}\n";
+}
+
+std::vector<int> parse_message(const std::string &input) {
+    std::vector<int> values;
+    std::stringstream ss(input);
+    std::string item;
+    while (std::getline(ss, item, ',')) {
+        values.push_back(std::stoi(item));
+    }
+    return values;
+}
+
+void print_usage(const char *program_name) {
+    std::cout << "Usage:\n";
+    std::cout << "  " << program_name << "\n";
+    std::cout << "  " << program_name << " --message 3,5,6,1 --erase 5\n\n";
+    std::cout << "  " << program_name << " --json --message 3,5,6,1 --erase 5\n\n";
+    std::cout << "This tool demonstrates single-node Reed-Solomon repair over GF(8).\n";
+    std::cout << "Message values must be 4 comma-separated GF(8) elements in [0, 7].\n";
+    std::cout << "Erase index must be a node index in [0, 7].\n";
+}
+
+int main(int argc, char *argv[]) {
     try {
         GF2m field(3, 0b1011); // x^3 + x + 1
 
         RSCode code{field, 8, 4, {0, 1, 2, 3, 4, 5, 6, 7}};
         std::vector<int> message = {3, 5, 6, 1};
+        int erased_index = 5;
+        bool json_output = false;
+
+        for (int i = 1; i < argc; ++i) {
+            std::string arg = argv[i];
+            if (arg == "--help" || arg == "-h") {
+                print_usage(argv[0]);
+                return 0;
+            }
+            if (arg == "--json") {
+                json_output = true;
+                continue;
+            }
+            if (arg == "--message") {
+                if (i + 1 >= argc) {
+                    throw std::runtime_error("--message needs a comma-separated value, for example 3,5,6,1");
+                }
+                message = parse_message(argv[++i]);
+            } else if (arg == "--erase") {
+                if (i + 1 >= argc) {
+                    throw std::runtime_error("--erase needs a node index");
+                }
+                erased_index = std::stoi(argv[++i]);
+            } else {
+                throw std::runtime_error("unknown argument: " + arg);
+            }
+        }
+
+        if (static_cast<int>(message.size()) != code.k) {
+            throw std::runtime_error("message must contain exactly 4 values");
+        }
+        for (int value : message) {
+            if (value < 0 || value >= field.size()) {
+                throw std::runtime_error("message values must be GF(8) elements in [0, 7]");
+            }
+        }
+        if (erased_index < 0 || erased_index >= code.n) {
+            throw std::runtime_error("erase index must be in [0, 7]");
+        }
+
         std::vector<int> codeword = code.encode(message);
 
         std::vector<int> basis = {
@@ -295,7 +472,6 @@ int main() {
         };
         std::vector<int> dual_basis = compute_dual_basis(field, basis);
 
-        int erased_index = 5;
         int naive_result = naive_repair(field, code, codeword, erased_index);
 
         std::vector<int> survivor_traces;
@@ -309,6 +485,21 @@ int main() {
             dual_basis,
             survivor_traces,
             recovered_trace_components);
+
+        if (json_output) {
+            print_json_result(
+                field,
+                code,
+                message,
+                codeword,
+                erased_index,
+                naive_result,
+                trace_result,
+                survivor_traces,
+                recovered_trace_components,
+                dual_basis);
+            return 0;
+        }
 
         std::cout << "=== Reed-Solomon Repair Tool Demo ===\n";
         std::cout << "Field: GF(2^3) with primitive polynomial x^3 + x + 1\n";
